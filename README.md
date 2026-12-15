@@ -26,6 +26,29 @@ Variáveis de ambiente:
 | `PORT` | Porta do servidor (padrão: 3000). O Render define sozinho. |
 | `DATABASE_URL` | Conexão Postgres. Sem ela, modo memória. |
 | `DASHBOARD_PASSWORD` | Senha do login. Sem ela, abre direto (só local). |
+| `SEED_DIVIDAS_JSON` | Opcional: lista JSON de dívidas/consignados semeada uma vez na subida (ver abaixo). |
+| `SEED_CONFIG_JSON` | Opcional: objeto JSON de salário/produção/renda semeado uma vez na subida. |
+
+### Semear valores reais sem expor no GitHub
+
+O repositório é público, então valores reais (consignados, salário)
+**não** vão no código. Eles entram só como variável de ambiente no
+Render (Environment), por exemplo com valores fictícios:
+
+```bash
+SEED_DIVIDAS_JSON='[{"nome":"Consignado exemplo","tipo":"consignado","parcela":250.00,"parcelas_restantes":12,"juros_mensal":1.5}]'
+SEED_CONFIG_JSON='{"salario_base":3000,"producao":100,"inss":250,"pat":25,"vale_alimentacao":600,"renda_mensal":2800}'
+```
+
+Na subida, o programa lê as variáveis e grava no banco. É
+**idempotente**: o hash do JSON aplicado fica salvo
+(`configuracoes_texto`), então reiniciar/redeployar com o mesmo JSON
+não duplica nada nem ressuscita dívida apagada na tela. Se você
+trocar o JSON, só entram itens que ainda não existam iguais
+(nome, tipo, parcela, parcelas restantes e taxa). Depois de semear,
+pode até apagar as variáveis do Render — os dados já estão no banco.
+Alternativa sem variável: o botão **Importar consignados** na aba
+Dívidas aceita colar linhas `nome;parcela;parcelas restantes;taxa`.
 
 Exemplo com senha:
 
@@ -97,16 +120,27 @@ Isto é um esqueleto de estudo, não produção endurecida:
 - Mesmo com a trava, use uma senha longa e única.
 - Sem `DASHBOARD_PASSWORD`, não há login nenhum. Nunca hospede assim.
 
-## O que tem dentro (v0.2.0)
+## O que tem dentro (v0.2.1)
 
 - **Hoje**: indicadores, player do YouTube (cole link/ID de vídeo ou
-  playlist; fica salvo, sem autoplay), links rápidos (Netflix, YouTube,
-  Spotify, Discord, GitHub, LinkedIn, Cisco NetAcad, Gmail) e toques
-  pessoais (Conan, Aurora, filosofia, CCST).
+  playlist; fica salvo, sem autoplay), links rápidos só com ícones
+  (Netflix, YouTube, Spotify, Discord, GitHub, LinkedIn, Cisco NetAcad,
+  Gmail) e toques pessoais (Conan, Aurora — a gatinha laranja e gorda
+  do Marcio —, filosofia, CCST).
+- **Mini-player persistente** (v0.2.1): o player vive fora das seções
+  das abas; ao trocar de aba ele encolhe para o canto inferior e o
+  vídeo continua tocando sem reiniciar, com botões Expandir e Fechar.
+  Ao voltar para Hoje, expande no mesmo ponto. Limite honesto: fechar
+  a página ou a aba do navegador para o vídeo, como em qualquer site.
 - **Dívidas**: Organizador de Dívidas e Consignados — renda mensal,
   parcelas/mês, % da renda comprometido, saldo devedor estimado, sobra,
   linha do tempo de término/liberação, ordens de ataque maior taxa ×
   menor saldo e simulação com extra mensal. Tudo salvo no banco.
+  Importação de consignados por colagem (`nome;parcela;restantes;taxa`,
+  sem duplicar iguais), referência da importação visível na tela e
+  total restante a descontar. Painel **Salário e produção** editável
+  (base, produção, INSS, PAT, vale) com líquido estimado sem/com
+  produção e projeção do líquido ao fim de cada consignado.
 - **Estudos, Vagas, Finanças, Tarefas, Novidades** (changelog no app).
 
 ## Rotas
@@ -114,7 +148,7 @@ Isto é um esqueleto de estudo, não produção endurecida:
 | Rota | O que faz |
 |---|---|
 | `GET /` | Página do dashboard |
-| `GET /health` | `{ "status": "ok", "versao": "0.2.0" }` |
+| `GET /health` | `{ "status": "ok", "versao": "0.2.1" }` |
 | `POST /login` | `{ "senha": "..." }` → cookie de sessão |
 | `POST /logout` | Encerra a sessão |
 | `GET /api/sessao` | Se está logado, se login é exigido e qual banco |
@@ -123,7 +157,7 @@ Isto é um esqueleto de estudo, não produção endurecida:
 | `GET/POST /api/vagas` · `PATCH/DELETE /api/vagas/{id}` | CRUD de vagas |
 | `GET/POST /api/financas` · `DELETE /api/financas/{id}` | CRUD de finanças |
 | `GET/POST /api/dividas` · `PATCH/DELETE /api/dividas/{id}` | CRUD de dívidas/consignados |
-| `GET/PUT /api/configuracao` | Renda mensal e link do player do YouTube |
+| `GET/PUT /api/configuracao` | Renda mensal, salário/produção/INSS/PAT/vale e link do player do YouTube |
 
 ## Estrutura
 

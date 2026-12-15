@@ -121,9 +121,14 @@ struct NovaFinanca {
     vencimento: Option<String>,
 }
 
+fn tipo_consignado() -> String {
+    "consignado".into()
+}
+
 #[derive(Deserialize)]
 struct NovaDivida {
     nome: String,
+    #[serde(default = "tipo_consignado")]
     tipo: String,
     parcela: f64,
     parcelas_restantes: i32,
@@ -147,6 +152,17 @@ struct Configuracao {
     renda_mensal: Option<f64>,
     #[serde(default)]
     youtube_url: Option<String>,
+    // Painel "Salário e produção" (editável na tela, salvo no banco).
+    #[serde(default)]
+    salario_base: Option<f64>,
+    #[serde(default)]
+    producao: Option<f64>,
+    #[serde(default)]
+    inss: Option<f64>,
+    #[serde(default)]
+    pat: Option<f64>,
+    #[serde(default)]
+    vale_alimentacao: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +181,13 @@ struct Memoria {
     dividas: Vec<Divida>,
     renda_mensal: f64,
     youtube_url: String,
+    salario_base: f64,
+    producao: f64,
+    inss: f64,
+    pat: f64,
+    vale_alimentacao: f64,
+    seed_dividas_hash: String,
+    seed_config_hash: String,
 }
 
 enum Banco {
@@ -236,13 +259,202 @@ fn memoria_com_exemplos() -> Memoria {
         ],
         renda_mensal: 3000.0,
         youtube_url: String::new(),
+        // Valores redondos de exemplo; os reais ele lança no painel
+        // (ficam só no banco) ou semeia via SEED_CONFIG_JSON no Render.
+        salario_base: 3000.0,
+        producao: 100.0,
+        inss: 250.0,
+        pat: 25.0,
+        vale_alimentacao: 600.0,
+        seed_dividas_hash: String::new(),
+        seed_config_hash: String::new(),
     }
 }
 
 const SCHEMA: &str = include_str!("../migrations/001_schema.sql");
 
+// ------------------------------------------------------------- seed (env)
+//
+// Os valores reais (consignados, salário) NÃO ficam no código-fonte, que
+// é público. Eles entram por variável de ambiente no Render, uma vez:
+//   SEED_DIVIDAS_JSON='[{"nome":"...","tipo":"consignado","parcela":0,
+//     "parcelas_restantes":0,"juros_mensal":0}]'
+//   SEED_CONFIG_JSON='{"salario_base":0,"producao":0,"inss":0,"pat":0,
+//     "vale_alimentacao":0,"renda_mensal":0}'
+// Idempotente: o hash do JSON aplicado fica gravado; subir de novo com o
+// mesmo JSON não duplica nada (e dívida apagada na tela não volta). Se o
+// JSON mudar, só entram itens que ainda não existam iguais no banco.
+
+fn hash_texto(texto: &str) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    texto.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+async fn marcador_seed(banco: &Banco, chave: &str) -> String {
+    match banco {
+        Banco::Memoria(m) => {
+            let mem = m.lock().await;
+            match chave {
+                "seed_dividas_aplicado" => mem.seed_dividas_hash.clone(),
+                _ => mem.seed_config_hash.clone(),
+            }
+        }
+        Banco::Postgres(pool) => sqlx::query_as::<_, (String,)>(
+            "select valor from configuracoes_texto where chave = $1",
+        )
+        .bind(chave)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|(v,)| v)
+        .unwrap_or_default(),
+    }
+}
+
+async fn gravar_marcador_seed(banco: &Banco, chave: &str, hash: &str) {
+    match banco {
+        Banco::Memoria(m) => {
+            let mut mem = m.lock().await;
+            match chave {
+                "seed_dividas_aplicado" => mem.seed_dividas_hash = hash.to_string(),
+                _ => mem.seed_config_hash = hash.to_string(),
+            }
+        }
+        Banco::Postgres(pool) => {
+            let _ = sqlx::query(
+                "insert into configuracoes_texto (chave, valor) values ($1, $2) \
+                 on conflict (chave) do update set valor = excluded.valor",
+            )
+            .bind(chave)
+            .bind(hash)
+            .execute(pool)
+            .await;
+        }
+    }
+}
+
+async fn aplicar_seed_dividas(banco: &Banco) {
+    let Ok(bruto) = std::env::var("SEED_DIVIDAS_JSON") else { return };
+    if bruto.trim().is_empty() {
+        return;
+    }
+    let hash = hash_texto(&bruto);
+    if marcador_seed(banco, "seed_dividas_aplicado").await == hash {
+        return;
+    }
+    let itens: Vec<NovaDivida> = match serde_json::from_str(&bruto) {
+        Ok(v) => v,
+        Err(_) => {
+            eprintln!("SEED_DIVIDAS_JSON inválido (esperado: lista JSON de dívidas); nada semeado.");
+            return;
+        }
+    };
+    let (mut inseridas, mut puladas) = (0u32, 0u32);
+    for d in itens {
+        if !divida_valida(&d.nome, &d.tipo, d.parcela, d.parcelas_restantes, d.juros_mensal) {
+            puladas += 1;
+            continue;
+        }
+        let divida = Divida {
+            id: Uuid::new_v4(),
+            nome: d.nome.trim().to_string(),
+            tipo: d.tipo.trim().to_string(),
+            parcela: d.parcela,
+            parcelas_restantes: d.parcelas_restantes,
+            juros_mensal: d.juros_mensal,
+            vencimento: d.vencimento,
+        };
+        let entrou = match banco {
+            Banco::Memoria(m) => {
+                let mut mem = m.lock().await;
+                let ja_existe = mem.dividas.iter().any(|x| {
+                    x.nome == divida.nome
+                        && x.tipo == divida.tipo
+                        && (x.parcela - divida.parcela).abs() < 0.005
+                        && x.parcelas_restantes == divida.parcelas_restantes
+                        && x.juros_mensal == divida.juros_mensal
+                });
+                if ja_existe {
+                    false
+                } else {
+                    mem.dividas.push(divida);
+                    true
+                }
+            }
+            Banco::Postgres(pool) => sqlx::query(
+                "insert into dividas (id, nome, tipo, parcela, parcelas_restantes, juros_mensal, vencimento) \
+                 select $1, $2, $3, $4, $5, $6, $7::date \
+                 where not exists (select 1 from dividas where nome = $2 and tipo = $3 \
+                   and parcela = $4 and parcelas_restantes = $5 \
+                   and juros_mensal is not distinct from $6)",
+            )
+            .bind(divida.id)
+            .bind(&divida.nome)
+            .bind(&divida.tipo)
+            .bind(divida.parcela)
+            .bind(divida.parcelas_restantes)
+            .bind(divida.juros_mensal)
+            .bind(&divida.vencimento)
+            .execute(pool)
+            .await
+            .map(|r| r.rows_affected() > 0)
+            .unwrap_or(false),
+        };
+        if entrou {
+            inseridas += 1;
+        } else {
+            puladas += 1;
+        }
+    }
+    gravar_marcador_seed(banco, "seed_dividas_aplicado", &hash).await;
+    println!("Seed de dívidas aplicado: {inseridas} inserida(s), {puladas} pulada(s) (já existiam ou inválidas).");
+}
+
+async fn aplicar_seed_config(banco: &Banco) {
+    let Ok(bruto) = std::env::var("SEED_CONFIG_JSON") else { return };
+    if bruto.trim().is_empty() {
+        return;
+    }
+    let hash = hash_texto(&bruto);
+    if marcador_seed(banco, "seed_config_aplicado").await == hash {
+        return;
+    }
+    let cfg: Configuracao = match serde_json::from_str(&bruto) {
+        Ok(v) => v,
+        Err(_) => {
+            eprintln!("SEED_CONFIG_JSON inválido (esperado: objeto JSON); nada semeado.");
+            return;
+        }
+    };
+    // Reaproveita a mesma gravação do painel, sem expor valores no log.
+    let estado_tmp = Estado {
+        banco: match banco {
+            Banco::Memoria(_) => Banco::Memoria(Mutex::new(Memoria::default())),
+            Banco::Postgres(pool) => Banco::Postgres(pool.clone()),
+        },
+        senha: None,
+        sessoes: Mutex::new(HashSet::new()),
+        tentativas: Mutex::new(HashMap::new()),
+    };
+    match banco {
+        Banco::Memoria(m) => {
+            let mut mem = m.lock().await;
+            aplicar_config_memoria(&mut mem, &cfg);
+        }
+        Banco::Postgres(_) => {
+            let _ = salvar_configuracao(State(Arc::new(estado_tmp)), Json(cfg)).await;
+        }
+    }
+    gravar_marcador_seed(banco, "seed_config_aplicado", &hash).await;
+    println!("Seed de configuração aplicado (salário/produção).");
+}
+
 async fn conectar_banco() -> Banco {
-    match std::env::var("DATABASE_URL") {
+    let banco = match std::env::var("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => {
             let pool = PgPool::connect(&url)
                 .await
@@ -258,7 +470,10 @@ async fn conectar_banco() -> Banco {
             println!("Banco: modo memória com dados de exemplo (sem DATABASE_URL).");
             Banco::Memoria(Mutex::new(memoria_com_exemplos()))
         }
-    }
+    };
+    aplicar_seed_dividas(&banco).await;
+    aplicar_seed_config(&banco).await;
+    banco
 }
 
 // ------------------------------------------------------------------- erro
@@ -915,33 +1130,89 @@ async fn apagar_divida(State(estado): State<Compartilhado>, Path(id): Path<Uuid>
     apagar(&estado, "dividas", id).await
 }
 
+fn valores_numericos(d: &Configuracao) -> Vec<(&'static str, f64)> {
+    [
+        ("renda_mensal", d.renda_mensal),
+        ("salario_base", d.salario_base),
+        ("producao", d.producao),
+        ("inss", d.inss),
+        ("pat", d.pat),
+        ("vale_alimentacao", d.vale_alimentacao),
+    ]
+    .into_iter()
+    .filter_map(|(chave, valor)| valor.map(|v| (chave, v)))
+    .collect()
+}
+
+fn aplicar_config_memoria(mem: &mut Memoria, d: &Configuracao) {
+    for (chave, valor) in valores_numericos(d) {
+        if valor < 0.0 {
+            continue;
+        }
+        match chave {
+            "renda_mensal" => mem.renda_mensal = valor,
+            "salario_base" => mem.salario_base = valor,
+            "producao" => mem.producao = valor,
+            "inss" => mem.inss = valor,
+            "pat" => mem.pat = valor,
+            "vale_alimentacao" => mem.vale_alimentacao = valor,
+            _ => {}
+        }
+    }
+    if let Some(y) = &d.youtube_url {
+        mem.youtube_url = y.trim().to_string();
+    }
+}
+
+fn configuracao_da_memoria(mem: &Memoria) -> Configuracao {
+    Configuracao {
+        renda_mensal: Some(mem.renda_mensal),
+        youtube_url: Some(mem.youtube_url.clone()),
+        salario_base: Some(mem.salario_base),
+        producao: Some(mem.producao),
+        inss: Some(mem.inss),
+        pat: Some(mem.pat),
+        vale_alimentacao: Some(mem.vale_alimentacao),
+    }
+}
+
 async fn obter_configuracao(State(estado): State<Compartilhado>) -> Response {
     match &estado.banco {
         Banco::Memoria(m) => {
             let mem = m.lock().await;
-            Json(Configuracao {
-                renda_mensal: Some(mem.renda_mensal),
-                youtube_url: Some(mem.youtube_url.clone()),
-            })
-            .into_response()
+            Json(configuracao_da_memoria(&mem)).into_response()
         }
         Banco::Postgres(pool) => {
-            let renda = sqlx::query_as::<_, (f64,)>(
-                "select valor::float8 from configuracoes where chave = 'renda_mensal'",
+            let numericos = sqlx::query_as::<_, (String, f64)>(
+                "select chave, valor::float8 from configuracoes",
             )
-            .fetch_optional(pool)
+            .fetch_all(pool)
             .await;
             let youtube = sqlx::query_as::<_, (String,)>(
                 "select valor from configuracoes_texto where chave = 'youtube_url'",
             )
             .fetch_optional(pool)
             .await;
-            match (renda, youtube) {
-                (Ok(r), Ok(y)) => Json(Configuracao {
-                    renda_mensal: Some(r.map(|(v,)| v).unwrap_or(0.0)),
-                    youtube_url: Some(y.map(|(v,)| v).unwrap_or_default()),
-                })
-                .into_response(),
+            match (numericos, youtube) {
+                (Ok(linhas), Ok(y)) => {
+                    let pegar = |chave: &str| {
+                        linhas
+                            .iter()
+                            .find(|(c, _)| c == chave)
+                            .map(|(_, v)| *v)
+                            .unwrap_or(0.0)
+                    };
+                    Json(Configuracao {
+                        renda_mensal: Some(pegar("renda_mensal")),
+                        youtube_url: Some(y.map(|(v,)| v).unwrap_or_default()),
+                        salario_base: Some(pegar("salario_base")),
+                        producao: Some(pegar("producao")),
+                        inss: Some(pegar("inss")),
+                        pat: Some(pegar("pat")),
+                        vale_alimentacao: Some(pegar("vale_alimentacao")),
+                    })
+                    .into_response()
+                }
                 (Err(e), _) | (_, Err(e)) => erro_banco(e),
             }
         }
@@ -952,31 +1223,23 @@ async fn salvar_configuracao(
     State(estado): State<Compartilhado>,
     Json(d): Json<Configuracao>,
 ) -> Response {
-    if d.renda_mensal.map(|r| r < 0.0).unwrap_or(false) {
-        return erro(StatusCode::BAD_REQUEST, "renda mensal não pode ser negativa");
+    if valores_numericos(&d).iter().any(|(_, v)| *v < 0.0) {
+        return erro(StatusCode::BAD_REQUEST, "valores não podem ser negativos");
     }
     match &estado.banco {
         Banco::Memoria(m) => {
             let mut mem = m.lock().await;
-            if let Some(r) = d.renda_mensal {
-                mem.renda_mensal = r;
-            }
-            if let Some(y) = &d.youtube_url {
-                mem.youtube_url = y.trim().to_string();
-            }
-            Json(Configuracao {
-                renda_mensal: Some(mem.renda_mensal),
-                youtube_url: Some(mem.youtube_url.clone()),
-            })
-            .into_response()
+            aplicar_config_memoria(&mut mem, &d);
+            Json(configuracao_da_memoria(&mem)).into_response()
         }
         Banco::Postgres(pool) => {
-            if let Some(r) = d.renda_mensal {
+            for (chave, valor) in valores_numericos(&d) {
                 let res = sqlx::query(
-                    "insert into configuracoes (chave, valor) values ('renda_mensal', $1) \
+                    "insert into configuracoes (chave, valor) values ($1, $2) \
                      on conflict (chave) do update set valor = excluded.valor",
                 )
-                .bind(r)
+                .bind(chave)
+                .bind(valor)
                 .execute(pool)
                 .await;
                 if let Err(e) = res {

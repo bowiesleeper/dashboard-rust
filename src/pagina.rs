@@ -55,16 +55,34 @@ pub const PAGINA: &str = r###"<!DOCTYPE html>
   .grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
   .cartao{padding:16px;transition:transform .15s ease,border-color .15s ease}
   .cartao:hover{transform:translateY(-2px);border-color:rgba(56,189,248,.45)}
-  .links{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+  .links{display:flex;flex-wrap:wrap;gap:10px}
   .links a{
-    display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:14px;
+    width:48px;height:48px;display:grid;place-items:center;border-radius:14px;
     border:1px solid var(--borda);background:var(--vidro);color:var(--texto);
-    text-decoration:none;font-size:14px;font-weight:550;transition:transform .15s ease,border-color .15s ease;
+    text-decoration:none;transition:transform .15s ease,border-color .15s ease;
   }
   .links a:hover{transform:translateY(-2px);border-color:rgba(56,189,248,.55)}
-  .links .ponto{width:9px;height:9px;border-radius:50%;background:linear-gradient(120deg,var(--azul),var(--ciano));flex:none}
+  .links svg{width:26px;height:26px;display:block}
   .player{position:relative;width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#000}
   .player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+  /* Mini-player persistente: o cartão do player vive FORA das seções das
+     abas, então trocar de aba nunca destrói nem recria o iframe; ele só
+     encolhe para o canto (body.miniplayer) e o vídeo continua tocando. */
+  #cartao-player{transition:box-shadow .2s ease}
+  .player-acoes{display:none}
+  body.miniplayer #cartao-player{
+    position:fixed;right:16px;bottom:96px;z-index:15;
+    width:min(320px,calc(100vw - 32px));padding:10px;
+    box-shadow:0 18px 44px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.14);
+  }
+  body.miniplayer #cartao-player h2,
+  body.miniplayer #form-youtube,
+  body.miniplayer #player-vazio{display:none}
+  body.miniplayer .player-acoes{
+    display:flex;align-items:center;gap:8px;margin-bottom:8px;
+    font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--texto-2);
+  }
+  .player-acoes .botao{padding:4px 10px;font-size:12px;border-radius:999px}
   .toques{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}
   .toque{padding:16px}
   .toque .rotulo{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--ciano);font-weight:700}
@@ -81,10 +99,11 @@ pub const PAGINA: &str = r###"<!DOCTYPE html>
   form.adicionar{display:grid;gap:10px;padding:16px}
   form.adicionar h2{margin:0;font-size:15px}
   .campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-  input,select{
+  input,select,textarea{
     width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--borda);
-    background:var(--vidro);color:var(--texto);font-size:14px;
+    background:var(--vidro);color:var(--texto);font-size:14px;font-family:inherit;
   }
+  textarea{resize:vertical;min-height:96px}
   [data-tema="escuro"] select option{color:#0f172a}
   .abas{
     position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:10;
@@ -133,7 +152,7 @@ pub const PAGINA: &str = r###"<!DOCTYPE html>
   <div class="espaco"></div>
   <button class="botao" id="tema" type="button">Tema claro</button>
   <button class="botao oculto" id="sair" type="button">Sair</button>
-  <div class="sub">Versão em Rust (Axum + sqlx) · v0.2.0</div>
+  <div class="sub">Versão em Rust (Axum + sqlx) · v0.2.1</div>
 </header>
 
 <main>
@@ -146,30 +165,48 @@ pub const PAGINA: &str = r###"<!DOCTYPE html>
     </div>
     <div style="height:14px"></div>
     <div class="vidro aviso" id="aviso-modo"></div>
-    <div style="height:14px"></div>
-    <div class="vidro cartao">
-      <h2>Musiquinha</h2>
-      <div class="player oculto" id="player-caixa"></div>
-      <div class="detalhe" id="player-vazio">Cole o link de um vídeo ou playlist do YouTube e ele fica salvo aqui. Sem autoplay: você aperta o play.</div>
-      <form id="form-youtube" style="display:grid;gap:10px;margin-top:12px">
-        <div class="campos">
-          <input name="youtube_url" id="youtube-url" placeholder="Link ou ID do vídeo/playlist do YouTube">
-        </div>
-        <button class="botao primario" type="submit">Salvar no player</button>
-      </form>
+  </section>
+
+  <!-- Player fora das seções das abas: trocar de aba não destrói o iframe,
+       ele só encolhe para o canto e a musiquinha continua tocando. -->
+  <div class="vidro cartao" id="cartao-player">
+    <div class="player-acoes">
+      <span>Musiquinha</span>
+      <div class="espaco"></div>
+      <button class="botao" id="player-expandir" type="button">Expandir</button>
+      <button class="botao perigo" id="player-fechar" type="button">Fechar</button>
     </div>
-    <div style="height:14px"></div>
+    <h2>Musiquinha</h2>
+    <div class="player oculto" id="player-caixa"></div>
+    <div class="detalhe" id="player-vazio">Cole o link de um vídeo ou playlist do YouTube e ele fica salvo aqui. Sem autoplay: você aperta o play. Ao trocar de aba, ele encolhe para o canto e continua tocando.</div>
+    <form id="form-youtube" style="display:grid;gap:10px;margin-top:12px">
+      <div class="campos">
+        <input name="youtube_url" id="youtube-url" placeholder="Link ou ID do vídeo/playlist do YouTube">
+      </div>
+      <button class="botao primario" type="submit">Salvar no player</button>
+    </form>
+  </div>
+
+  <section data-aba="hoje">
     <div class="vidro cartao">
       <h2>Links rápidos</h2>
       <div class="links" style="margin-top:10px">
-        <a href="https://www.netflix.com" target="_blank" rel="noopener"><span class="ponto"></span>Netflix</a>
-        <a href="https://www.youtube.com" target="_blank" rel="noopener"><span class="ponto"></span>YouTube</a>
-        <a href="https://open.spotify.com" target="_blank" rel="noopener"><span class="ponto"></span>Spotify</a>
-        <a href="https://discord.com/app" target="_blank" rel="noopener"><span class="ponto"></span>Discord</a>
-        <a href="https://github.com/bowiesleeper" target="_blank" rel="noopener"><span class="ponto"></span>GitHub</a>
-        <a href="https://www.linkedin.com/in/marcio-gustavo-da-silva-b5835825a/" target="_blank" rel="noopener"><span class="ponto"></span>LinkedIn</a>
-        <a href="https://www.netacad.com/pt/courses/networking-basics" target="_blank" rel="noopener"><span class="ponto"></span>Cisco NetAcad</a>
-        <a href="https://mail.google.com" target="_blank" rel="noopener"><span class="ponto"></span>Gmail</a>
+        <a href="https://www.netflix.com" target="_blank" rel="noopener" title="Netflix" aria-label="Netflix">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 2.5v19l4-1.1V8.6l3.6 12.6 3.4-.9V1.3l-4 1.1v10.9L9.9 1.4z" fill="#E50914"/></svg></a>
+        <a href="https://www.youtube.com" target="_blank" rel="noopener" title="YouTube" aria-label="YouTube">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="4" fill="#FF0000"/><path d="M10 9.2v5.6L15 12z" fill="#fff"/></svg></a>
+        <a href="https://open.spotify.com" target="_blank" rel="noopener" title="Spotify" aria-label="Spotify">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1DB954"/><path d="M7 9.6c3.2-1 6.8-.8 9.8.7M7.4 12.6c2.7-.8 5.7-.6 8.2.6M7.8 15.4c2.2-.6 4.6-.5 6.7.5" stroke="#0b1220" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg></a>
+        <a href="https://discord.com/app" target="_blank" rel="noopener" title="Discord" aria-label="Discord">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.2 5.6C7.3 4.6 9.6 4 12 4s4.7.6 6.8 1.6c1.4 2.1 2.2 4.7 2.2 7.4 0 .9-.1 1.8-.3 2.7-1.7 1.3-3.4 2.1-5 2.5l-.8-1.4c.6-.2 1.1-.5 1.6-.8-.4.2-.9.3-1.3.4-2.1.3-4.3.3-6.4 0-.4-.1-.9-.2-1.3-.4.5.3 1 .6 1.6.8l-.8 1.4c-1.6-.4-3.3-1.2-5-2.5C3.1 14.8 3 13.9 3 13c0-2.7.8-5.3 2.2-7.4z" fill="#5865F2"/><circle cx="8.6" cy="12.4" r="1.5" fill="#fff"/><circle cx="15.4" cy="12.4" r="1.5" fill="#fff"/></svg></a>
+        <a href="https://github.com/bowiesleeper" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 0 0-3 18.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5z" fill="currentColor"/></svg></a>
+        <a href="https://www.linkedin.com/in/marcio-gustavo-da-silva-b5835825a/" target="_blank" rel="noopener" title="LinkedIn" aria-label="LinkedIn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="4" fill="#0A66C2"/><circle cx="7.2" cy="7.4" r="1.6" fill="#fff"/><rect x="5.7" y="10" width="3" height="8" fill="#fff"/><path d="M11 18v-8h2.9v1.2c.5-.8 1.4-1.4 2.6-1.4 2 0 3.3 1.3 3.3 4V18h-3v-3.8c0-1.1-.4-1.8-1.3-1.8-1 0-1.5.7-1.5 1.8V18z" fill="#fff"/></svg></a>
+        <a href="https://www.netacad.com/pt/courses/networking-basics" target="_blank" rel="noopener" title="Cisco NetAcad" aria-label="Cisco NetAcad">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="#1BA0D7"><rect x="2.6" y="8.5" width="1.9" height="4" rx=".9"/><rect x="6" y="5.5" width="1.9" height="7" rx=".9"/><rect x="9.4" y="2.8" width="1.9" height="9.7" rx=".9"/><rect x="12.8" y="2.8" width="1.9" height="9.7" rx=".9"/><rect x="16.2" y="5.5" width="1.9" height="7" rx=".9"/><rect x="19.6" y="8.5" width="1.9" height="4" rx=".9"/><rect x="2.6" y="14.8" width="1.9" height="3.4" rx=".9"/><rect x="6" y="14.8" width="1.9" height="6" rx=".9"/><rect x="9.4" y="14.8" width="1.9" height="8.4" rx=".9"/><rect x="12.8" y="14.8" width="1.9" height="8.4" rx=".9"/><rect x="16.2" y="14.8" width="1.9" height="6" rx=".9"/><rect x="19.6" y="14.8" width="1.9" height="3.4" rx=".9"/></g></svg></a>
+        <a href="https://mail.google.com" target="_blank" rel="noopener" title="Gmail" aria-label="Gmail">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H6v13H3z" fill="#4285F4"/><path d="M21 6.5A2.5 2.5 0 0 0 18.5 4H18v13h3z" fill="#34A853"/><path d="M6 5.2 12 10l6-4.8V4H6z" fill="#EA4335"/><path d="M6 17h12v2.5A1.5 1.5 0 0 1 16.5 21h-9A1.5 1.5 0 0 1 6 19.5z" fill="#FBBC04"/><path d="M6 8.4 12 13l6-4.6V17H6z" fill="#f1f5f9"/></svg></a>
       </div>
     </div>
     <div style="height:14px"></div>
@@ -177,7 +214,7 @@ pub const PAGINA: &str = r###"<!DOCTYPE html>
       <div class="vidro toque"><div class="rotulo">Detective Conan</div>
         <p>Um caso de cada vez, uma pista de cada vez. A verdade aparece para quem observa com calma.</p></div>
       <div class="vidro toque"><div class="rotulo">Aurora</div>
-        <p>A gata laranja oficial da casa futura. Por enquanto, ela fiscaliza os estudos da janela.</p></div>
+        <p>A gatinha laranja e gorda do Marcio, fiscal oficial dos estudos e dona da casa.</p></div>
       <div class="vidro toque"><div class="rotulo">Filosofia</div>
         <p>Han, Camus, Dostoiévski e Pessoa na estante: pensar devagar num mundo que cobra pressa.</p></div>
       <div class="vidro toque"><div class="rotulo">Redes · CCST</div>
@@ -233,10 +270,12 @@ pub const PAGINA: &str = r###"<!DOCTYPE html>
   </section>
 
   <section data-aba="dividas" class="oculto">
+    <div class="vidro aviso">Referência da importação dos consignados: projeção a partir de nov./2026, com as parcelas restantes contadas presumindo outubro/2026 já descontado. Confira e ajuste as parcelas restantes se o desconto já tiver avançado.</div>
+    <div style="height:14px"></div>
     <div class="grade">
       <div class="vidro cartao"><h2>Parcelas por mês</h2><div class="numero" id="div-parcelas">–</div><div class="detalhe" id="div-parcelas-sub"></div></div>
       <div class="vidro cartao"><h2>Renda comprometida</h2><div class="numero" id="div-percentual">–</div><div class="barra"><div id="div-barra" style="width:0%"></div></div><div class="detalhe" id="div-percentual-sub"></div></div>
-      <div class="vidro cartao"><h2>Saldo devedor estimado</h2><div class="numero" id="div-saldo">–</div><div class="detalhe">valor presente das parcelas restantes</div></div>
+      <div class="vidro cartao"><h2>Saldo devedor estimado</h2><div class="numero" id="div-saldo">–</div><div class="detalhe" id="div-saldo-sub">valor presente das parcelas restantes</div></div>
       <div class="vidro cartao"><h2>Sobra do mês</h2><div class="numero" id="div-sobra">–</div><div class="detalhe">renda menos parcelas</div></div>
     </div>
     <div style="height:14px"></div>
@@ -247,6 +286,30 @@ pub const PAGINA: &str = r###"<!DOCTYPE html>
       </div>
       <button class="botao primario" type="submit">Salvar renda</button>
     </form>
+    <div style="height:14px"></div>
+    <form class="vidro adicionar" id="form-salario">
+      <h2>Salário e produção</h2>
+      <div class="detalhe">Valores editáveis, salvos no seu banco. O líquido desconta INSS, PAT e os consignados lançados; o vale-alimentação fica separado.</div>
+      <div class="campos">
+        <input name="salario_base" id="sal-base" type="number" min="0" step="0.01" placeholder="Salário base em R$">
+        <input name="producao" id="sal-producao" type="number" min="0" step="0.01" placeholder="Produção (cenário) em R$">
+        <input name="inss" id="sal-inss" type="number" min="0" step="0.01" placeholder="INSS de referência em R$">
+        <input name="pat" id="sal-pat" type="number" min="0" step="0.01" placeholder="PAT em R$">
+        <input name="vale_alimentacao" id="sal-vale" type="number" min="0" step="0.01" placeholder="Vale-alimentação em R$">
+      </div>
+      <button class="botao primario" type="submit">Salvar salário</button>
+      <div class="grade" id="sal-resultado"></div>
+      <div class="detalhe" id="sal-nota"></div>
+      <div class="lista" id="sal-projecao"></div>
+    </form>
+    <div style="height:14px"></div>
+    <div class="vidro adicionar" style="display:grid;gap:10px">
+      <h2 style="margin:0;font-size:15px">Importar consignados (colar)</h2>
+      <div class="detalhe">Uma linha por contrato: <b>nome;parcela;parcelas restantes;taxa % ao mês</b> (taxa opcional; tipo opcional como 5º campo, padrão consignado). Aceita vírgula decimal e R$. Linhas já existentes iguais são puladas, sem duplicar.</div>
+      <textarea id="importacao-texto" placeholder="Consignado exemplo;250,00;12;1,50&#10;Outro exemplo;120,00;8;2,00"></textarea>
+      <button class="botao primario" id="importacao-botao" type="button">Importar consignados</button>
+      <div class="detalhe" id="importacao-resultado"></div>
+    </div>
     <div style="height:14px"></div>
     <form class="vidro adicionar" id="form-divida">
       <h2>Lançar dívida ou consignado</h2>
@@ -320,6 +383,12 @@ pub const PAGINA: &str = r###"<!DOCTYPE html>
     <div class="vidro cartao">
       <h2>Novidades</h2>
       <ul class="novidades">
+        <li><b>v0.2.1</b> — <b>mini-player persistente</b>: ao trocar de aba, a musiquinha encolhe para o canto e continua tocando, sem reiniciar; ao voltar para Hoje, expande de novo. Botões Expandir e Fechar no mini-player. Fechar a página ou a aba do navegador para o vídeo, como em qualquer site.</li>
+        <li>Links rápidos só com ícones, menores e de ladinho, sem nome visível (o nome aparece ao passar o mouse).</li>
+        <li>Aurora corrigida: ela já existe, é a gatinha laranja e gorda do Marcio.</li>
+        <li><b>Importar consignados</b> na aba Dívidas: cole linhas <b>nome;parcela;parcelas restantes;taxa</b> e elas entram no banco sem duplicar as iguais. Referência da importação visível na tela (projeção a partir de nov./2026, outubro/2026 já descontado) e total restante a descontar.</li>
+        <li><b>Painel Salário e produção</b>: base, produção, INSS, PAT e vale editáveis e salvos no banco, com líquido estimado sem/com produção e projeção do líquido quando cada consignado termina.</li>
+        <li>Seed por variável de ambiente (<b>SEED_DIVIDAS_JSON</b>/<b>SEED_CONFIG_JSON</b>) para semear valores reais só no Render, sem ir para o código público; idempotente, não duplica a cada subida.</li>
         <li><b>v0.2.0</b> — aba <b>Dívidas</b>: Organizador de Dívidas e Consignados dentro do dashboard, salvo no banco.</li>
         <li>Renda mensal editável, parcelas/mês, % da renda comprometido, saldo devedor estimado e sobra.</li>
         <li>Linha do tempo de término com quanto libera por mês, ordens de ataque maior taxa × menor saldo e simulação com extra mensal.</li>
@@ -363,12 +432,25 @@ $("#tema").onclick = () => {
   rotuloTema();
 };
 
+let abaAtual = "hoje";
+let playerFechado = false;
+function irParaAba(nome) {
+  abaAtual = nome;
+  document.querySelectorAll("#abas button").forEach((b) =>
+    b.classList.toggle("ativa", b.dataset.ir === nome));
+  document.querySelectorAll("section[data-aba]").forEach((s) =>
+    s.classList.toggle("oculto", s.dataset.aba !== nome));
+  // Voltou para Hoje depois de fechar o mini-player: recria o player
+  // pausado (sem autoplay), pronto para apertar o play.
+  if (nome === "hoje" && playerFechado) {
+    playerFechado = false;
+    desenharPlayer();
+  }
+  atualizarMiniPlayer();
+}
 $("#abas").addEventListener("click", (e) => {
   const botao = e.target.closest("button[data-ir]");
-  if (!botao) return;
-  document.querySelectorAll("#abas button").forEach((b) => b.classList.toggle("ativa", b === botao));
-  document.querySelectorAll("section[data-aba]").forEach((s) =>
-    s.classList.toggle("oculto", s.dataset.aba !== botao.dataset.ir));
+  if (botao) irParaAba(botao.dataset.ir);
 });
 
 async function api(caminho, opcoes = {}) {
@@ -391,7 +473,8 @@ $("#form-login").addEventListener("submit", async (e) => {
 });
 $("#sair").onclick = async () => { await fetch("/logout", { method: "POST" }); location.reload(); };
 
-let dados = { tarefas: [], estudos: [], vagas: [], financas: [], dividas: [], renda_mensal: 0, youtube_url: "" };
+let dados = { tarefas: [], estudos: [], vagas: [], financas: [], dividas: [], renda_mensal: 0, youtube_url: "",
+  salario_base: 0, producao: 0, inss: 0, pat: 0, vale_alimentacao: 0 };
 
 function desenhar() {
   $("#ind-tarefas").textContent = dados.tarefas.filter((t) => !t.feita).length;
@@ -508,6 +591,12 @@ function desenharDividas() {
     $("#div-percentual-sub").textContent = "Informe sua renda mensal para ver o percentual.";
   }
   $("#div-saldo").textContent = reais(totalSaldo);
+  const totalRestante = dividas.reduce((s, d) => s + d.parcela * d.parcelas_restantes, 0);
+  $("#div-saldo-sub").textContent = dividas.length
+    ? "valor presente das parcelas restantes · total restante a descontar " +
+      reais(totalRestante) + " (parcelas × valor; não é saldo de quitação)"
+    : "valor presente das parcelas restantes";
+  desenharSalario();
   $("#div-sobra").textContent = renda > 0 ? reais(renda - totalParcela) : "–";
   if (document.activeElement !== $("#renda-mensal")) {
     $("#renda-mensal").value = renda > 0 ? renda : "";
@@ -582,6 +671,122 @@ function desenharDividas() {
     : "Simulação estimada: mantém o orçamento mensal (parcelas + extra) e redireciona o valor das dívidas quitadas para a próxima da ordem escolhida.";
 }
 
+function calcularSalario(cfg, consignadosMes) {
+  const semProducao = cfg.salario_base - cfg.inss - cfg.pat - consignadosMes;
+  return {
+    consignadosMes,
+    semProducao,
+    comProducao: semProducao + cfg.producao,
+    vale: cfg.vale_alimentacao,
+  };
+}
+function desenharSalario() {
+  const cfg = {
+    salario_base: dados.salario_base || 0, producao: dados.producao || 0,
+    inss: dados.inss || 0, pat: dados.pat || 0, vale_alimentacao: dados.vale_alimentacao || 0,
+  };
+  const campos = [["#sal-base", cfg.salario_base], ["#sal-producao", cfg.producao],
+    ["#sal-inss", cfg.inss], ["#sal-pat", cfg.pat], ["#sal-vale", cfg.vale_alimentacao]];
+  campos.forEach(([sel, valor]) => {
+    if (document.activeElement !== $(sel)) $(sel).value = valor > 0 ? valor : "";
+  });
+  const consignados = dados.dividas.filter((d) => d.tipo === "consignado");
+  const totalConsignados = consignados.reduce((s, d) => s + d.parcela, 0);
+  const sal = calcularSalario(cfg, totalConsignados);
+  const cartao = (titulo, valor, detalhe) =>
+    `<div class="vidro cartao"><h2>${titulo}</h2><div class="numero" style="font-size:22px">${valor}</div><div class="detalhe">${detalhe}</div></div>`;
+  $("#sal-resultado").innerHTML = cfg.salario_base > 0
+    ? cartao("Líquido sem produção", reais(sal.semProducao),
+        "base − INSS − PAT − consignados (" + reais(totalConsignados) + "/mês)") +
+      cartao("Líquido com produção", reais(sal.comProducao),
+        "cenário com produção de " + reais(cfg.producao)) +
+      cartao("Vale-alimentação", reais(sal.vale), "separado do líquido, como benefício")
+    : '<div class="detalhe">Preencha o salário base para ver o líquido estimado sem e com produção.</div>';
+  $("#sal-nota").textContent = cfg.salario_base > 0
+    ? "Estimativa com o INSS de referência informado; a produção pode mudar o desconto real de INSS no contracheque."
+    : "";
+  let liberado = 0;
+  const porTermino = consignados.slice().sort((a, b) => a.parcelas_restantes - b.parcelas_restantes);
+  $("#sal-projecao").innerHTML = cfg.salario_base > 0 && porTermino.length
+    ? porTermino.map((d) => {
+        liberado += d.parcela;
+        const restante = totalConsignados - liberado;
+        const futuro = calcularSalario(cfg, restante);
+        return `<div class="vidro item"><div class="principal">
+          <div class="titulo">Quando ${esc(d.nome)} termina (${mesAno(dataTermino(d))}, faltam ${d.parcelas_restantes}x)</div>
+          <div class="meta">libera ${reais(d.parcela)}/mês · líquido estimado ${reais(futuro.semProducao)} sem produção, ${reais(futuro.comProducao)} com produção</div></div>
+        </div>`;
+      }).join("")
+    : "";
+}
+
+function numeroBR(texto) {
+  let t = String(texto ?? "").trim().replace(/R\$/gi, "").replace(/\s+/g, "").replace(/%$/, "");
+  if (!t) return NaN;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  return Number(t);
+}
+function analisarImportacao(texto) {
+  const itens = [], erros = [];
+  String(texto || "").split(/\r?\n/).forEach((linha, i) => {
+    const limpa = linha.trim();
+    if (!limpa || limpa.startsWith("#")) return;
+    const campos = limpa.split(/[;\t|]/).map((c) => c.trim());
+    const [nome, parcelaTxt, restantesTxt, taxaTxt, tipoTxt] = campos;
+    const parcela = numeroBR(parcelaTxt);
+    const restantes = Number(restantesTxt);
+    const taxa = taxaTxt ? numeroBR(taxaTxt) : null;
+    if (!nome || !(parcela > 0) || !Number.isInteger(restantes) || restantes < 1 || restantes > 600 ||
+        (taxa !== null && !(taxa >= 0 && taxa <= 100))) {
+      erros.push("linha " + (i + 1));
+      return;
+    }
+    itens.push({ nome, tipo: tipoTxt || "consignado", parcela,
+      parcelas_restantes: restantes, juros_mensal: taxa, vencimento: null });
+  });
+  return { itens, erros };
+}
+$("#importacao-botao").addEventListener("click", async () => {
+  const { itens, erros } = analisarImportacao($("#importacao-texto").value);
+  const resultado = $("#importacao-resultado");
+  if (!itens.length) {
+    resultado.textContent = erros.length
+      ? "Nenhuma linha válida. Confira o formato nas linhas: " + erros.join(", ") + "."
+      : "Cole pelo menos uma linha para importar.";
+    return;
+  }
+  const igual = (a, b) => a.nome === b.nome && a.tipo === b.tipo &&
+    Math.abs(a.parcela - b.parcela) < 0.005 &&
+    a.parcelas_restantes === b.parcelas_restantes &&
+    (a.juros_mensal ?? null) === (b.juros_mensal ?? null);
+  let importadas = 0, puladas = 0;
+  for (const item of itens) {
+    if (dados.dividas.some((d) => igual(d, item))) { puladas++; continue; }
+    const criada = await api("/api/dividas", { method: "POST", body: JSON.stringify(item) });
+    dados.dividas.push(criada);
+    importadas++;
+  }
+  resultado.textContent = importadas + " importada(s), " + puladas +
+    " pulada(s) por já existir igual" +
+    (erros.length ? "; linhas inválidas: " + erros.join(", ") : "") + ".";
+  if (importadas) carregar();
+});
+$("#form-salario").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  await api("/api/configuracao", {
+    method: "PUT",
+    body: JSON.stringify({
+      salario_base: Number(f.get("salario_base") || 0),
+      producao: Number(f.get("producao") || 0),
+      inss: Number(f.get("inss") || 0),
+      pat: Number(f.get("pat") || 0),
+      vale_alimentacao: Number(f.get("vale_alimentacao") || 0),
+    }),
+  });
+  carregar();
+});
+
 function youtubeEmbed(bruto) {
   const texto = String(bruto || "").trim();
   if (!texto) return null;
@@ -633,9 +838,30 @@ function desenharPlayer() {
     $("#player-vazio").classList.remove("oculto");
     $("#player-vazio").textContent = dados.youtube_url
       ? "Não reconheci esse link. Cole o endereço de um vídeo ou playlist do YouTube."
-      : "Cole o link de um vídeo ou playlist do YouTube e ele fica salvo aqui. Sem autoplay: você aperta o play.";
+      : "Cole o link de um vídeo ou playlist do YouTube e ele fica salvo aqui. Sem autoplay: você aperta o play. Ao trocar de aba, ele encolhe para o canto e continua tocando.";
   }
+  atualizarMiniPlayer();
 }
+// O cartão do player fica fora das seções das abas e o iframe nunca é
+// movido nem recriado na troca de aba: só muda o tamanho/posição via CSS,
+// então o vídeo continua tocando. Fechar a página/aba do navegador para
+// o vídeo, como em qualquer site.
+function atualizarMiniPlayer() {
+  const temVideo = !!$("#player-caixa iframe");
+  const mini = abaAtual !== "hoje" && temVideo && !playerFechado;
+  document.body.classList.toggle("miniplayer", mini);
+  $("#cartao-player").classList.toggle("oculto", abaAtual !== "hoje" && !mini);
+}
+$("#player-expandir").addEventListener("click", () => irParaAba("hoje"));
+$("#player-fechar").addEventListener("click", () => {
+  // Fechar para o vídeo de verdade (remove o iframe) e esconde o cartão;
+  // ele volta pausado ao retornar para a aba Hoje.
+  playerFechado = true;
+  const caixa = $("#player-caixa");
+  caixa.innerHTML = "";
+  delete caixa.dataset.src;
+  atualizarMiniPlayer();
+});
 $("#form-youtube").addEventListener("submit", async (e) => {
   e.preventDefault();
   const valor = new FormData(e.target).get("youtube_url") || "";
@@ -643,6 +869,7 @@ $("#form-youtube").addEventListener("submit", async (e) => {
     method: "PUT", body: JSON.stringify({ youtube_url: valor }),
   });
   dados.youtube_url = salvo.youtube_url || "";
+  playerFechado = false;
   desenharPlayer();
 });
 
@@ -660,7 +887,10 @@ async function carregar() {
     api("/api/tarefas"), api("/api/estudos"), api("/api/vagas"), api("/api/financas"),
     api("/api/dividas"), api("/api/configuracao"),
   ]);
-  dados = { tarefas, estudos, vagas, financas, dividas, renda_mensal: configuracao.renda_mensal || 0, youtube_url: configuracao.youtube_url || "" };
+  dados = { tarefas, estudos, vagas, financas, dividas, renda_mensal: configuracao.renda_mensal || 0, youtube_url: configuracao.youtube_url || "",
+    salario_base: configuracao.salario_base || 0, producao: configuracao.producao || 0,
+    inss: configuracao.inss || 0, pat: configuracao.pat || 0,
+    vale_alimentacao: configuracao.vale_alimentacao || 0 };
   desenhar();
   desenharDividas();
   desenharPlayer();
