@@ -49,7 +49,8 @@ DASHBOARD_PASSWORD=minha-senha \
 cargo run
 ```
 
-As tabelas (`tarefas`, `estudos`, `vagas`, `financas`) são criadas
+As tabelas (`tarefas`, `estudos`, `vagas`, `financas`, `dividas`,
+`configuracoes`, `configuracoes_texto`) são criadas
 sozinhas na primeira subida, a partir de `migrations/001_schema.sql`.
 Se preferir, cole esse arquivo no SQL Editor do Supabase e clique em Run.
 
@@ -83,21 +84,37 @@ Settings → Custom Domains.
 
 Isto é um esqueleto de estudo, não produção endurecida:
 
-- Usuário único, senha comparada em texto puro a partir da variável de
-  ambiente (o plano previa argon2 com hash guardado; fica para a fase
-  do login de verdade).
+- Usuário único; a senha continua vindo em texto puro da variável de
+  ambiente `DASHBOARD_PASSWORD` (compatível com o que já está no
+  Render), mas a comparação é em tempo constante. Hash argon2 fica
+  para uma fase seguinte, sem mudar a configuração.
+- Proteção contra força bruta no `/login` (v0.2.0): atraso progressivo
+  a cada erro e bloqueio de 5 minutos após 5 tentativas erradas, por
+  IP (usa o `X-Forwarded-For` atrás do proxy do Render). A trava fica
+  em memória: reiniciar o servidor zera as tentativas.
 - Sessões ficam na memória do programa: reiniciou o servidor, todo mundo
   precisa logar de novo. Sem expiração além do cookie de 7 dias.
-- Sem proteção contra força bruta no `/login` — use uma senha longa e
-  única, e conte com o HTTPS do Render.
+- Mesmo com a trava, use uma senha longa e única.
 - Sem `DASHBOARD_PASSWORD`, não há login nenhum. Nunca hospede assim.
+
+## O que tem dentro (v0.2.0)
+
+- **Hoje**: indicadores, player do YouTube (cole link/ID de vídeo ou
+  playlist; fica salvo, sem autoplay), links rápidos (Netflix, YouTube,
+  Spotify, Discord, GitHub, LinkedIn, Cisco NetAcad, Gmail) e toques
+  pessoais (Conan, Aurora, filosofia, CCST).
+- **Dívidas**: Organizador de Dívidas e Consignados — renda mensal,
+  parcelas/mês, % da renda comprometido, saldo devedor estimado, sobra,
+  linha do tempo de término/liberação, ordens de ataque maior taxa ×
+  menor saldo e simulação com extra mensal. Tudo salvo no banco.
+- **Estudos, Vagas, Finanças, Tarefas, Novidades** (changelog no app).
 
 ## Rotas
 
 | Rota | O que faz |
 |---|---|
 | `GET /` | Página do dashboard |
-| `GET /health` | `{ "status": "ok", "versao": "0.1.0" }` |
+| `GET /health` | `{ "status": "ok", "versao": "0.2.0" }` |
 | `POST /login` | `{ "senha": "..." }` → cookie de sessão |
 | `POST /logout` | Encerra a sessão |
 | `GET /api/sessao` | Se está logado, se login é exigido e qual banco |
@@ -105,6 +122,8 @@ Isto é um esqueleto de estudo, não produção endurecida:
 | `GET/POST /api/estudos` · `DELETE /api/estudos/{id}` | CRUD de estudos |
 | `GET/POST /api/vagas` · `PATCH/DELETE /api/vagas/{id}` | CRUD de vagas |
 | `GET/POST /api/financas` · `DELETE /api/financas/{id}` | CRUD de finanças |
+| `GET/POST /api/dividas` · `PATCH/DELETE /api/dividas/{id}` | CRUD de dívidas/consignados |
+| `GET/PUT /api/configuracao` | Renda mensal e link do player do YouTube |
 
 ## Estrutura
 
@@ -122,6 +141,15 @@ dashboard-rust/
 
 ## Próximos passos sugeridos
 
-1. Subir a versão pronta (HTML + Supabase + Vercel) para uso no celular.
-2. Aqui: login com argon2, sessões com expiração, editar itens nas abas.
-3. Deploy no Render + Supabase e, se quiser, domínio `.dev`.
+1. Login com argon2 e sessões com expiração.
+2. Editar itens direto nas abas (hoje: adicionar e excluir; dívidas
+   também aceitam PATCH pela API).
+3. Domínio `.dev` ligado no Render, se quiser.
+
+## Deploy de uma versão nova
+
+O código vive em `github.com/bowiesleeper/dashboard-rust` e o Render
+faz deploy automático a cada push na `main`. Para publicar uma versão:
+commit + push no GitHub e acompanhar o deploy no painel do Render.
+As tabelas novas são criadas sozinhas na subida (schema idempotente),
+e as variáveis `DATABASE_URL`/`DASHBOARD_PASSWORD` continuam as mesmas.

@@ -40,3 +40,25 @@ create table if not exists public.financas (
   vencimento date,
   created_at timestamptz not null default now()
 );
+
+-- v0.2.0 — Organizador de Dívidas e Consignados
+create table if not exists public.dividas (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null,
+  tipo text not null,
+  parcela numeric(12, 2) not null check (parcela > 0),
+  parcelas_restantes integer not null check (parcelas_restantes between 1 and 600),
+  juros_mensal numeric(6, 3) check (juros_mensal is null or juros_mensal between 0 and 100),
+  vencimento date,
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists public.configuracoes (
+  chave text primary key,
+  valor numeric(12, 2) not null default 0
+);
+
+create table if not exists public.configuracoes_texto (
+  chave text primary key,
+  valor text not null default ''
+);
